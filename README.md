@@ -69,11 +69,11 @@ The original CSV is parsed **in your browser**, not uploaded or committed. Only 
 
 ### Formats and merging
 
-- Supports common English Strava headers, quoted commas/newlines, escaped quotes, UTF-8 BOM, CRLF, comma/semicolon/tab separators, duplicate headers, ISO dates and English month-name dates such as `Dec 3, 2026, 8:00:00 AM`.
+- Supports common English and Dutch Strava headers, quoted commas/newlines, escaped quotes, UTF-8 BOM, CRLF, comma/semicolon/tab separators, duplicate headers, ISO dates and English/Dutch month-name dates such as `Dec 3, 2026, 8:00:00 AM` or `3 mrt 2026, 12:34:56`.
 - Numeric dates such as `03/04/2026` are **rejected as ambiguous**, not guessed. Dates are read as calendar dates **as written**, without browser timezone shifts.
-- Activity exports require an activity-type column. Cycling includes ride, virtual ride, mountain/gravel bike, e-bike/e-mountain bike, handcycle and velomobile. Other sports, other years and future dates are skipped and counted in the preview.
+- Activity exports require an activity-type column. Cycling includes ride, virtual ride, mountain/gravel bike, e-bike/e-mountain bike, handcycle and velomobile, plus Dutch `Fietsrit` and `Virtuele fietsrit`. Other sports, other years and future dates are skipped and counted in the preview.
 - Included activities on the same date are summed. Identical repeated activity IDs are skipped; conflicting duplicates are errors. Without an ID column, repeated rows within one file cannot be deduplicated—check the preview.
-- Distances are rounded to the nearest meter before daily aggregation. Thousands separators aren't supported; decimal commas are accepted in semicolon-separated files.
+- Distances are rounded to the nearest meter before daily aggregation. Thousands separators aren't supported; decimal commas are accepted in semicolon-separated files and the Dutch Strava `Afstand` column.
 - **Keep existing** imports only missing dates. **Replace matching dates** sets those dates to the CSV's totals; it never adds the CSV total on top of existing data or deletes dates absent from the file.
 - Reimporting the same CSV won't double the annual total. If the file includes only part of an existing day, keep that day or enter its complete total manually.
 - The whole batch is validated before one atomic write. A malformed included row rejects the import; it never becomes a partial-success total.

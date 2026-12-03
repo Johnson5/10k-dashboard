@@ -78,3 +78,26 @@ test("malformed CSV and invalid column mappings fail with actionable errors", ()
 test("a file with only other sports, previous-year rows or future dates doesn't pretend to import zero", () => {
   assert.throws(() => prepare("Activity Date,Activity Type,Distance\n2026-01-01,Run,10\n2025-01-01,Ride,20\n2026-12-31,Ride,20"), /No current-year cycling distances/);
 });
+
+test("Dutch Strava export detects columns, parses Dutch dates and decimal commas, and filters activities", () => {
+  const csv = readCsv('Activiteits-ID,Datum van activiteit,Naam activiteit,Activiteitstype,Afstand,Afstand,Type\r\n' +
+    '1,"3 mrt 2026, 12:34:56",Example,Fietsrit,"12,50",12500.0,\r\n' +
+    '2,"4 mei 2026, 12:34:56",Example,Virtuele fietsrit,"7,25",7250.0,\r\n' +
+    '3,"5 okt 2026, 12:34:56",Example,Fietsrit,"10,01",10010.0,\r\n' +
+    '4,"6 okt 2026, 12:34:56",Example,Hardloopsessie,"99,00",99000.0,\r\n' +
+    '1,"3 mrt 2026, 12:34:56",Duplicate,Fietsrit,"12,50",12500.0,\r\n');
+  assert.deepEqual([csv.dateColumn, csv.distanceColumn, csv.typeColumn, csv.idColumn], [1, 4, 3, 0]);
+  const result = prepareImport(csv, { ...csv, unit: "km" }, now);
+  assert.deepEqual(result.days, [
+    { date: "2026-03-03", distanceKm: 12.5 },
+    { date: "2026-05-04", distanceKm: 7.25 },
+    { date: "2026-10-05", distanceKm: 10.01 },
+  ]);
+  assert.equal(result.stats.skippedSports, 1);
+  assert.equal(result.stats.duplicates, 1);
+  assert.deepEqual(prepareImport(csv, { ...csv, distanceColumn: 5, unit: "m" }, now).days, result.days);
+  assert.throws(() => prepareImport(csv, { ...csv, typeColumn: -1, unit: "km" }, now), /activity-type column/);
+  assert.deepEqual(prepare('Datum van activiteit,Activiteitstype,Afstand\n"7 maart 2026, 12:00:00",Fietsrit,"1,50"').days,
+    [{ date: "2026-03-07", distanceKm: 1.5 }]);
+  assert.throws(() => prepare('Datum van activiteit,Activiteitstype,Afstand\n"7 maartfoo 2026, 12:00:00",Fietsrit,"1,50"'), /CSV row 2/);
+});
