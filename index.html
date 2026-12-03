@@ -20,7 +20,8 @@
         <div class="sidebar-section">YOUR JOURNEY</div>
         <a class="nav-item active" href="#overview" aria-current="page"><span aria-hidden="true">◫</span> Overview <span class="nav-dot"></span></a>
         <a class="nav-item" href="#distance-history"><span aria-hidden="true">↗</span> Distance history</a>
-        <a class="nav-item" href="#biggest-rides"><span aria-hidden="true">△</span> Biggest efforts</a>
+        <a class="nav-item" href="#biggest-days"><span aria-hidden="true">△</span> Biggest days</a>
+        <a class="nav-item" href="#manage-mileage"><span aria-hidden="true">+</span> Manage mileage</a>
         <a class="nav-item" href="#milestones"><span aria-hidden="true">⚑</span> Milestones</a>
         <div class="sidebar-bottom">
           <div class="tiny-bike" aria-hidden="true">↗</div>
@@ -37,14 +38,52 @@
 
         <section class="page-heading">
           <div><p class="eyebrow">THE BIG PICTURE</p><h1>A little further. Every ride.</h1><p class="subtitle">One year. Two wheels. A goal of 10,000 kilometers.</p></div>
-          <button class="button secondary" id="refresh-button" type="button" disabled><span aria-hidden="true">↻</span> Refresh data</button>
+          <div class="heading-actions"><button class="button secondary" id="refresh-button" type="button" disabled><span aria-hidden="true">↻</span> Refresh data</button><button class="button primary" id="manage-button" type="button">Add kilometers</button></div>
         </section>
 
         <div id="status" class="status-banner" role="status" aria-live="polite"></div>
-        <section id="connection-panel" class="connection-panel" hidden>
-          <div><strong>Your next great ride starts here.</strong><p>Connect your Strava account through the Worker to bring your year into focus. No credentials are stored in this page.</p></div>
-          <div class="connection-actions"><a class="button secondary" href="https://github.com/Johnson5/10k-dashboard#setup">Setup guide <span aria-hidden="true">↗</span></a><button class="button primary" id="demo-button" type="button">Explore demo</button></div>
-        </section>
+        <details id="manage-mileage" class="manage-panel">
+          <summary>Manage mileage <span>Owner only · daily totals &amp; CSV import</span></summary>
+          <p class="manager-help">No Strava subscription or API key needed. Set an <code>ADMIN_TOKEN</code> secret in Cloudflare, then unlock here. The token stays in memory only until you lock or reload this page. <a href="https://github.com/Johnson5/10k-dashboard#setup">Setup guide ↗</a></p>
+          <form id="unlock-form" class="unlock-form">
+            <label>Owner token<input id="owner-token" type="password" autocomplete="off" required placeholder="Your private admin token" /></label>
+            <button class="button primary" type="submit">Unlock editing</button>
+          </form>
+          <p id="manager-status" class="manager-status" role="status" aria-live="polite"></p>
+          <div id="owner-tools" hidden>
+            <div class="owner-toolbar"><span>Editing unlocked for this tab</span><button id="lock-button" class="button secondary" type="button">Lock editing</button></div>
+            <div class="manage-grid">
+              <form id="day-form">
+                <h2>Add or edit a day</h2>
+                <p class="manager-help">Enter the total kilometers for that date. Saving replaces that day's total—it never adds it twice.</p>
+                <div class="form-grid"><label>Date<input id="day-date" type="date" required /></label><label>Daily total (km)<input id="day-distance" type="number" min="0" max="10000" step="0.001" required placeholder="e.g. 42.5" /></label></div>
+                <p id="day-existing" class="manager-help"></p>
+                <button class="button primary" type="submit">Save daily total</button>
+              </form>
+              <section class="csv-section" aria-labelledby="csv-title">
+                <h2 id="csv-title">Import your history</h2>
+                <p class="manager-help">Choose <code>activities.csv</code> from your Strava archive, not the entire ZIP. It is read locally; only dates and daily distances are sent to the Worker.</p>
+                <label>CSV file (up to 20 MB)<input id="csv-file" type="file" accept=".csv,text/csv" /></label>
+                <div id="csv-options" hidden>
+                  <div class="form-grid">
+                    <label>Date column<select id="csv-date"></select></label>
+                    <label>Distance column<select id="csv-distance"></select></label>
+                    <label>Activity type<select id="csv-type"></select></label>
+                    <label>Distance units<select id="csv-unit"><option value="">Choose units…</option><option value="km">Kilometers</option><option value="m">Meters</option><option value="mi">Miles</option></select></label>
+                  </div>
+                  <label>Dates already saved<select id="csv-mode"><option value="keep">Keep existing daily totals (recommended)</option><option value="replace">Replace matching dates with CSV totals</option></select></label>
+                  <button id="preview-import" class="button secondary" type="button">Preview import</button>
+                </div>
+              </section>
+            </div>
+            <section id="import-preview" class="import-preview" hidden aria-labelledby="preview-title">
+              <h2 id="preview-title">Review before importing</h2>
+              <p id="import-summary" class="manager-help"></p>
+              <div class="preview-table-wrap"><table><thead><tr><th>Date</th><th>CSV total</th><th>What happens</th></tr></thead><tbody id="import-preview-body"></tbody></table></div>
+              <button id="confirm-import" class="button primary" type="button">Import these daily totals</button>
+            </section>
+          </div>
+        </details>
 
         <section class="stats-grid" aria-label="Cycling statistics">
           <article class="stat-card featured"><div class="stat-label">DISTANCE THIS YEAR <span aria-hidden="true">↗</span></div><div class="stat-number"><span id="distance">—</span><small>km</small></div><p id="distance-note">Your year, one ride at a time</p></article>
@@ -57,13 +96,13 @@
           <article class="chart-card">
             <div class="card-heading"><div><p class="eyebrow">EVERY KILOMETER ADDS UP</p><h2>Cumulative distance</h2></div><span class="chart-tag">YEAR TO DATE</span></div>
             <p class="chart-subtitle">Your running total, including days off.</p>
-            <div id="cumulative-chart" class="chart-canvas"><p class="empty-chart">Connect Strava to see your distance build.</p></div>
+            <div id="cumulative-chart" class="chart-canvas"><p class="empty-chart">Your daily distances will appear here.</p></div>
             <div class="chart-inspector"><p id="cumulative-readout">Daily totals · UTC</p><input id="cumulative-scrubber" type="range" min="0" max="0" value="0" aria-label="Inspect cumulative distance by day" disabled /></div>
           </article>
           <article class="chart-card">
             <div class="card-heading"><div><p class="eyebrow">FIND YOUR RHYTHM</p><h2>Distance per week</h2></div><span class="chart-tag">WEEKLY KM</span></div>
             <p class="chart-subtitle">Monday–Sunday totals. The current week is partial.</p>
-            <div id="weekly-chart" class="chart-canvas"><p class="empty-chart">Connect Strava to see your weekly kilometers.</p></div>
+            <div id="weekly-chart" class="chart-canvas"><p class="empty-chart">Your weekly kilometers will appear here.</p></div>
             <div class="chart-inspector"><p id="weekly-readout">Weekly totals · UTC</p><input id="weekly-scrubber" type="range" min="0" max="0" value="0" aria-label="Inspect distance by week" disabled /></div>
           </article>
         </section>
@@ -74,21 +113,21 @@
             <div class="progress-legend"><span><i class="legend-dot orange"></i> Distance ridden</span><span><i class="legend-line"></i> Year elapsed</span></div>
             <div class="track-container"><div id="goal-progress" class="progress-track" role="progressbar" aria-label="Progress toward 10,000 kilometers" aria-valuemin="0" aria-valuemax="10000"><div id="progress-fill"></div></div><div id="year-marker" class="year-marker" hidden><span>Today</span></div></div>
             <div class="track-labels"><span>0 km</span><span>2,500</span><span>5,000</span><span>7,500</span><span>10,000 km</span></div>
-            <div class="pace-insight"><span class="insight-icon" aria-hidden="true">↗</span><p id="pace-insight">Your progress will appear here once Strava is connected.</p></div>
+            <div class="pace-insight"><span class="insight-icon" aria-hidden="true">↗</span><p id="pace-insight">Add daily totals or import your CSV to start tracking.</p></div>
           </article>
-          <article class="season-card"><p class="eyebrow">A YEAR WELL SPENT</p><h2>More than kilometers.</h2><dl><div><dt><span aria-hidden="true">◎</span> Rides this year</dt><dd id="rides">—</dd></div><div><dt><span aria-hidden="true">◷</span> Time in the saddle</dt><dd id="hours">—</dd></div><div><dt><span aria-hidden="true">△</span> Elevation gained</dt><dd id="elevation">—</dd></div></dl><p>Little moments. A pretty big adventure.</p></article>
+          <article class="season-card"><p class="eyebrow">A YEAR WELL SPENT</p><h2>Your year, in days.</h2><dl><div><dt><span aria-hidden="true">◎</span> Days ridden</dt><dd id="days-ridden">—</dd></div><div><dt><span aria-hidden="true">↗</span> Average riding day</dt><dd id="average-day">—</dd></div><div><dt><span aria-hidden="true">△</span> Biggest day</dt><dd id="biggest-day">—</dd></div></dl><p>All kilometers count. No subscription required.</p></article>
         </section>
 
-        <section id="biggest-rides" class="rankings-grid" aria-label="Biggest cycling efforts">
-          <article class="ranking-card">
-            <div class="card-heading"><div><p class="eyebrow">THE LONG WAY ROUND</p><h2>Biggest rides</h2></div><span class="chart-tag">TOP 5</span></div>
-            <p class="chart-subtitle">Your longest individual rides this year.</p>
-            <ol id="biggest-rides-list" class="ranking-list"><li class="empty-ranking">Your longest rides will appear here.</li></ol>
-          </article>
+        <section id="biggest-days" class="rankings-grid" aria-label="Daily cycling distances">
           <article class="ranking-card">
             <div class="card-heading"><div><p class="eyebrow">DAYS TO REMEMBER</p><h2>Biggest days</h2></div><span class="chart-tag">TOP 5</span></div>
-            <p class="chart-subtitle">All rides on the same UTC day, added together.</p>
+            <p class="chart-subtitle">Your five highest daily kilometer totals.</p>
             <ol id="biggest-days-list" class="ranking-list"><li class="empty-ranking">Your biggest cycling days will appear here.</li></ol>
+          </article>
+          <article class="ranking-card">
+            <div class="card-heading"><div><p class="eyebrow">KEEP THE MOMENTUM</p><h2>Recent days</h2></div><span class="chart-tag">LATEST 14</span></div>
+            <p class="chart-subtitle">Unlock editing to change or delete a total. Use the date form for older days.</p>
+            <div class="recent-table-wrap"><table><thead><tr><th>Date</th><th>Kilometers</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="recent-days-body"></tbody></table></div>
           </article>
         </section>
 
@@ -96,7 +135,7 @@
           <div class="section-heading"><div><p class="eyebrow">ONE STEP AT A TIME</p><h2>Make the big goal feel smaller.</h2></div><span id="milestone-count">Four milestones. One incredible year.</span></div>
           <div class="milestones-grid" id="milestones-grid"></div>
         </section>
-        <footer><span>The 10k Project <i>·</i> Made for the joy of the ride.</span><div><span id="updated-at">Not connected</span><span class="strava-attribution">Powered by Strava</span></div></footer>
+        <footer><span>The 10k Project <i>·</i> Made for the joy of the ride.</span><div><span id="updated-at">Waiting for daily totals</span><span class="data-attribution">Daily mileage · UTC calendar</span></div></footer>
       </main>
     </div>
   </body>

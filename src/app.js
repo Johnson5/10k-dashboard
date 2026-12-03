@@ -1,6 +1,7 @@
 import { biggestDays, calculateProgress, GOAL_KM, validateProgress } from "./model.js";
 import { clearCharts, renderCharts } from "./charts.js";
 import { createDemoData } from "./demo.js";
+import { initializeEntries } from "./entries.js";
 
 const $ = (id) => document.getElementById(id);
 const format = (value, digits = 0) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits }).format(value);
@@ -8,6 +9,7 @@ const demo = new URLSearchParams(location.search).get("demo") === "1";
 let loading = false;
 let displayedYear;
 let displayedData;
+let entries;
 
 function status(message, state = "info") {
   $("status").textContent = message;
@@ -44,12 +46,12 @@ function renderMilestones(distanceKm) {
     : `${milestones.filter(([km]) => distanceKm >= km).length} of 4 milestones reached`;
 }
 
-function renderRanking(id, entries, daily = false) {
+function renderRanking(id, entries) {
   const list = $(id);
   if (!entries.length) {
     const empty = document.createElement("li");
     empty.className = "empty-ranking";
-    empty.textContent = "No cycling rides recorded yet this year.";
+    empty.textContent = "No cycling kilometers recorded yet this year.";
     list.replaceChildren(empty);
     return;
   }
@@ -64,7 +66,7 @@ function renderRanking(id, entries, daily = false) {
     const title = document.createElement("strong");
     title.textContent = date.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
     const subtitle = document.createElement("small");
-    subtitle.textContent = `${date.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })} · ${daily ? `${entry.rideCount} ${entry.rideCount === 1 ? "ride" : "rides"}` : "Single ride"}`;
+    subtitle.textContent = date.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
     info.append(title, subtitle);
     const distance = document.createElement("span");
     distance.className = "rank-distance";
@@ -78,6 +80,7 @@ function renderRanking(id, entries, daily = false) {
 }
 
 function render(data) {
+  if (displayedData?.year === data.year && displayedData.revision > data.revision) return;
   const progress = calculateProgress(data.distanceKm);
   displayedYear = data.year;
   displayedData = data;
@@ -96,18 +99,18 @@ function render(data) {
   $("goal-progress").setAttribute("aria-valuetext", `${format(data.distanceKm, 1)} of 10,000 kilometers, ${format(progress.percentage, 1)} percent`);
   $("year-marker").style.left = `${Math.min(99, progress.yearFraction * 100)}%`;
   $("year-marker").hidden = false;
-  $("rides").textContent = format(data.rideCount);
-  $("hours").textContent = `${format(data.movingTimeSeconds / 3600, 1)} h`;
-  $("elevation").textContent = `${format(data.elevationGainMeters)} m`;
+  $("days-ridden").textContent = format(data.daysLogged);
+  $("average-day").textContent = `${format(data.daysLogged ? data.distanceKm / data.daysLogged : 0, 1)} km`;
+  $("biggest-day").textContent = `${format(biggestDays(data.dailyDistances)[0]?.distanceKm || 0, 1)} km`;
   $("pace-insight").textContent = progress.remainingKm === 0
     ? "10,000 kilometers. You made the big goal happen. Here's to the roads still waiting."
     : `${format(Math.abs(progress.paceDifferenceKm))} km ${progress.paceDifferenceKm >= 0 ? "ahead of" : "behind"} an even yearly pace. ${format(progress.weeklyKmNeeded)} km a week from today gets you to 10k.`;
-  const updated = new Date(data.updatedAt);
-  $("updated-at").textContent = `${demo ? "Demo snapshot" : "Last synced"} ${updated.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+  $("updated-at").textContent = data.updatedAt === null ? "No entries yet"
+    : `${demo ? "Demo snapshot" : "Last saved"} ${new Date(data.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`;
   renderMilestones(data.distanceKm);
   renderCharts(data);
-  renderRanking("biggest-rides-list", data.largestRides);
-  renderRanking("biggest-days-list", biggestDays(data.dailyDistances), true);
+  renderRanking("biggest-days-list", biggestDays(data.dailyDistances));
+  entries?.update();
 }
 
 async function load() {
@@ -117,7 +120,7 @@ async function load() {
     displayedYear = undefined;
     displayedData = undefined;
     document.querySelectorAll("[data-year]").forEach((el) => { el.textContent = currentYear; });
-    for (const id of ["distance", "remaining", "weekly", "daily", "percent-badge", "rides", "hours", "elevation"]) $(id).textContent = "—";
+    for (const id of ["distance", "remaining", "weekly", "daily", "percent-badge", "days-ridden", "average-day", "biggest-day"]) $(id).textContent = "—";
     $("distance-note").textContent = "Your year, one ride at a time";
     $("remaining-note").textContent = "Every kilometer brings you closer";
     $("weekly-note").textContent = "To reach your goal by December 31";
@@ -126,20 +129,16 @@ async function load() {
     $("goal-progress").removeAttribute("aria-valuenow");
     $("goal-progress").removeAttribute("aria-valuetext");
     $("year-marker").hidden = true;
-    $("pace-insight").textContent = "A new year, a new journey. Waiting for this year's Strava totals.";
-    $("updated-at").textContent = `Not synced for ${currentYear}`;
+    $("pace-insight").textContent = "A new year, a new journey. Waiting for this year's daily totals.";
+    $("updated-at").textContent = `No snapshot for ${currentYear}`;
     renderMilestones(null);
     clearCharts();
-    for (const id of ["biggest-rides-list", "biggest-days-list"]) {
-      const empty = document.createElement("li");
-      empty.className = "empty-ranking";
-      empty.textContent = "Waiting for this year's cycling history.";
-      $(id).replaceChildren(empty);
-    }
+    renderRanking("biggest-days-list", []);
+    entries.update();
   }
   loading = true;
   $("refresh-button").disabled = true;
-  status("Syncing your year from Strava…");
+  status("Loading your daily kilometers…");
   try {
     const response = await fetch("/api/progress", {
       signal: AbortSignal.timeout(20_000),
@@ -147,25 +146,21 @@ async function load() {
       cache: "no-store",
     });
     if (!response.headers.get("Content-Type")?.includes("application/json")) {
-      throw new Error("The Strava API isn't available on this site. Run npm run dev locally or deploy the complete Cloudflare Worker.");
+      throw new Error("The mileage API isn't available on this site. Run npm run dev locally or deploy the complete Cloudflare Worker.");
     }
     const data = await response.json();
     if (!response.ok) {
-      if (data.error === "CONFIGURATION_REQUIRED") throw new Error("Configure your Strava app in Cloudflare, then authorize your account. See the setup guide.");
-      if (data.error === "NOT_CONNECTED") throw new Error("Strava isn't connected yet. Complete the authorization steps in the setup guide.");
-      if (data.error === "REAUTHORIZATION_REQUIRED") throw new Error("Strava authorization needs renewing. Follow the setup guide to reconnect your account.");
-      if (data.error === "STRAVA_RATE_LIMITED") throw new Error("Strava's request limit was reached. Give it 15 minutes before trying again.");
-      throw new Error("Strava couldn't be synced. Try again shortly; the Worker logs may have more detail.");
+      throw new Error("Your mileage couldn't be loaded. Try again shortly; the Worker logs may have more detail.");
     }
     render(validateProgress(data));
-    $("connection-panel").hidden = true;
-    status("Connected to Strava · Current calendar year (UTC), including private rides · Syncs at most every 15 minutes", "connected");
+    status(displayedData.dailyDistances.length
+      ? "Daily mileage · Current calendar year (UTC) · Add kilometers or import a CSV whenever you're ready"
+      : "No entries yet. Add daily totals now; import your Strava CSV when it arrives.", "connected");
   } catch (error) {
     const detail = error.name === "TimeoutError" ? "The connection timed out. Try refreshing in a moment."
-      : error instanceof TypeError ? "Can't reach the Strava backend. Check your network connection and Worker deployment."
+      : error instanceof TypeError ? "Can't reach the mileage backend. Check your network connection and Worker deployment."
       : error.message;
-    status(`${detail}${displayedYear ? " The last successful snapshot remains visible; it is not a fresh sync." : ""}`, "error");
-    $("connection-panel").hidden = false;
+    status(`${detail}${displayedYear ? " The last successful snapshot remains visible; it may be out of date." : ""}`, "error");
   } finally {
     loading = false;
     $("refresh-button").disabled = false;
@@ -174,10 +169,12 @@ async function load() {
 
 document.querySelectorAll("[data-year]").forEach((el) => { el.textContent = new Date().getUTCFullYear(); });
 renderMilestones(null);
-$("demo-button").addEventListener("click", () => {
-  const url = new URL(location.href);
-  url.searchParams.set("demo", "1");
-  location.assign(url);
+entries = initializeEntries({
+  demo, getData: () => displayedData, refresh: load,
+  onChange(data) {
+    render(data);
+    status("Daily totals saved · Your progress and charts are up to date", "connected");
+  },
 });
 $("refresh-button").addEventListener("click", load);
 const chartObserver = new ResizeObserver(() => { if (displayedData) renderCharts(displayedData); });
@@ -192,7 +189,7 @@ if (demo) {
   exitUrl.searchParams.delete("demo");
   exit.href = exitUrl.href;
   exit.textContent = "Leave demo";
-  status("DEMO PREVIEW · These are sample numbers, not your Strava activity. Leave demo to connect your real account.", "demo");
+  status("DEMO PREVIEW · Sample daily totals, not your activity. Leave demo to add your own kilometers.", "demo");
   $("status").append(exit);
 } else {
   load();

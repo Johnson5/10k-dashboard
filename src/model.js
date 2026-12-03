@@ -1,4 +1,12 @@
 export const GOAL_KM = 10_000;
+export const MAX_DAILY_KM = 10_000;
+export const toMeters = (kilometers) => Math.round(kilometers * 1000);
+
+export function isCalendarDate(date) {
+  return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(`${date}T00:00:00Z`)) &&
+    new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+}
 
 export function calculateProgress(distanceKm, now = new Date()) {
   if (!Number.isFinite(distanceKm) || distanceKm < 0 || !Number.isFinite(now.getTime())) {
@@ -23,37 +31,26 @@ export function calculateProgress(distanceKm, now = new Date()) {
 }
 
 export function validateProgress(data, year = new Date().getUTCFullYear()) {
-  if (!data || data.year !== year || data.goalKm !== GOAL_KM ||
-      !["distanceKm", "rideCount", "movingTimeSeconds", "elevationGainMeters"].every(
-        (key) => Number.isFinite(data[key]) && data[key] >= 0,
-      ) || !Number.isInteger(data.rideCount) ||
-      typeof data.updatedAt !== "string" || !Number.isFinite(Date.parse(data.updatedAt))) {
+  if (!data || data.year !== year || data.goalKm !== GOAL_KM || !Number.isFinite(data.distanceKm) || data.distanceKm < 0 ||
+      !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isInteger(data.daysLogged) || data.daysLogged < 0 ||
+      !(data.updatedAt === null || typeof data.updatedAt === "string" && Number.isFinite(Date.parse(data.updatedAt)))) {
     throw new Error("The server returned invalid or out-of-date cycling data.");
   }
-  if (data.schemaVersion !== 2 || !Array.isArray(data.dailyDistances) || !Array.isArray(data.largestRides)) {
-    throw new Error("Update the Worker to enable distance history and ride rankings.");
+  if (data.schemaVersion !== 3 || !Array.isArray(data.dailyDistances)) {
+    throw new Error("Update the Worker to enable manual mileage tracking.");
   }
-  const validDate = (date) => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-    date.startsWith(`${year}-`) && Number.isFinite(Date.parse(`${date}T00:00:00Z`)) &&
-    new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
-  const validDistance = (distance) => Number.isFinite(distance) && distance >= 0;
   const days = data.dailyDistances;
-  if (days.length > 366 || !days.every((day, index) => day && validDate(day.date) &&
-      validDistance(day.distanceKm) && Number.isInteger(day.rideCount) && day.rideCount > 0 &&
+  if (days.length > 366 || !days.every((day, index) => day && isCalendarDate(day.date) && day.date.startsWith(`${year}-`) &&
+      Number.isFinite(day.distanceKm) && day.distanceKm >= 0 && day.distanceKm <= MAX_DAILY_KM &&
+      Math.abs(day.distanceKm * 1000 - toMeters(day.distanceKm)) <= 0.000001 &&
       (index === 0 || day.date > days[index - 1].date))) {
     throw new Error("The server returned invalid daily distance history.");
   }
-  const tolerance = Math.max(0.000001, data.distanceKm * 1e-9);
-  if (Math.abs(days.reduce((sum, day) => sum + day.distanceKm, 0) - data.distanceKm) > tolerance ||
-      days.reduce((sum, day) => sum + day.rideCount, 0) !== data.rideCount) {
+  if ((days.length > 0 && data.updatedAt === null) ||
+      Math.abs(data.distanceKm * 1000 - toMeters(data.distanceKm)) > 0.000001 ||
+      days.reduce((sum, day) => sum + toMeters(day.distanceKm), 0) !== toMeters(data.distanceKm) ||
+      days.filter((day) => day.distanceKm > 0).length !== data.daysLogged) {
     throw new Error("Distance history doesn't match the annual totals.");
-  }
-  const dayTotals = new Map(days.map((day) => [day.date, day.distanceKm]));
-  if (data.largestRides.length !== Math.min(5, data.rideCount) ||
-      !data.largestRides.every((ride, index) => ride && validDate(ride.date) && validDistance(ride.distanceKm) &&
-        dayTotals.has(ride.date) && ride.distanceKm <= dayTotals.get(ride.date) + tolerance &&
-        (index === 0 || ride.distanceKm <= data.largestRides[index - 1].distanceKm))) {
-    throw new Error("The server returned invalid ride rankings.");
   }
   return data;
 }
@@ -71,20 +68,19 @@ export function buildDistanceSeries(dailyDistances, year, now = new Date()) {
     const date = new Date(timestamp).toISOString().slice(0, 10);
     const day = recorded.get(date);
     const distanceKm = day?.distanceKm ?? 0;
-    const rideCount = day?.rideCount ?? 0;
     cumulativeKm += distanceKm;
-    days.push({ date, distanceKm, rideCount, cumulativeKm });
+    days.push({ date, distanceKm, cumulativeKm });
     const monday = timestamp - (new Date(timestamp).getUTCDay() + 6) % 7 * dayMs;
     const weekStart = new Date(Math.max(start, monday)).toISOString().slice(0, 10);
-    if (weeks.at(-1)?.date !== weekStart) weeks.push({ date: weekStart, endDate: date, distanceKm: 0, rideCount: 0 });
+    if (weeks.at(-1)?.date !== weekStart) weeks.push({ date: weekStart, endDate: date, distanceKm: 0, daysRidden: 0 });
     const week = weeks.at(-1);
     week.endDate = date;
     week.distanceKm += distanceKm;
-    week.rideCount += rideCount;
+    if (distanceKm > 0) week.daysRidden++;
   }
   return { days, weeks };
 }
 
 export function biggestDays(dailyDistances) {
-  return [...dailyDistances].sort((a, b) => b.distanceKm - a.distanceKm || b.date.localeCompare(a.date)).slice(0, 5);
+  return dailyDistances.filter((day) => day.distanceKm > 0).sort((a, b) => b.distanceKm - a.distanceKm || b.date.localeCompare(a.date)).slice(0, 5);
 }

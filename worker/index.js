@@ -1,11 +1,7 @@
-const CACHE_MS = 15 * 60 * 1000;
-const STATE_MS = 10 * 60 * 1000;
-const GOAL_KM = 10_000;
-const SCHEMA_VERSION = 2;
-const CYCLING_TYPES = new Set(["Ride", "VirtualRide", "EBikeRide", "MountainBikeRide", "GravelRide", "EMountainBikeRide", "Handcycle", "Velomobile"]);
+import { GOAL_KM, isCalendarDate, MAX_DAILY_KM, toMeters } from "../src/model.js";
 
 class ServiceError extends Error {
-  constructor(code, status = 502) {
+  constructor(code, status = 400) {
     super(code);
     this.code = code;
     this.status = status;
@@ -26,16 +22,9 @@ function json(data, status = 200, headers = {}) {
 }
 
 function failure(error) {
-  const timeout = error?.name === "TimeoutError";
-  const code = error instanceof ServiceError ? error.code : timeout ? "STRAVA_TIMEOUT" : "INTERNAL_ERROR";
-  console.error("Strava Worker error", code);
-  return json({ error: code }, error instanceof ServiceError ? error.status : timeout ? 503 : 500);
-}
-
-function configured(env, names) {
-  if (names.some((name) => typeof env[name] !== "string" || !env[name].trim())) {
-    throw new ServiceError("CONFIGURATION_REQUIRED", 503);
-  }
+  const code = error instanceof ServiceError ? error.code : "INTERNAL_ERROR";
+  console.error("Mileage Worker error", code, error instanceof ServiceError ? "" : error);
+  return json({ error: code }, error instanceof ServiceError ? error.status : 500);
 }
 
 async function secretEquals(actual, expected) {
@@ -46,6 +35,48 @@ async function secretEquals(actual, expected) {
   return difference === 0;
 }
 
+async function readJson(request) {
+  if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
+    throw new ServiceError("JSON_REQUIRED", 415);
+  }
+  const reader = request.body?.getReader();
+  if (!reader) throw new ServiceError("INVALID_JSON");
+  const chunks = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > 65_536) {
+      await reader.cancel();
+      throw new ServiceError("REQUEST_TOO_LARGE", 413);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try {
+    const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new ServiceError("INVALID_JSON");
+    return data;
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof TypeError) throw new ServiceError("INVALID_JSON");
+    throw error;
+  }
+}
+
+function validateDay(day, today, currentYearOnly = true) {
+  if (!day || !isCalendarDate(day.date) || day.date > today ||
+      (currentYearOnly && !day.date.startsWith(today.slice(0, 4)))) throw new ServiceError("INVALID_DATE");
+  if (typeof day.distanceKm !== "number" || !Number.isFinite(day.distanceKm) ||
+      day.distanceKm < 0 || day.distanceKm > MAX_DAILY_KM ||
+      Math.abs(day.distanceKm * 1000 - toMeters(day.distanceKm)) > 0.000001) {
+    throw new ServiceError("INVALID_DISTANCE");
+  }
+  return { date: day.date, meters: toMeters(day.distanceKm) };
+}
+
 function connection(env) {
   return env.STRAVA_CONNECTION.get(env.STRAVA_CONNECTION.idFromName("owner"));
 }
@@ -54,28 +85,27 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
-      if (url.pathname === "/auth/callback") {
-        if (request.method !== "GET") return json({ error: "METHOD_NOT_ALLOWED" }, 405, { Allow: "GET" });
-        return await connection(env).fetch(request);
-      }
-      if (url.pathname === "/admin/connect") {
-        if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, { Allow: "POST" });
-        configured(env, ["ADMIN_TOKEN"]);
-        if (env.ADMIN_TOKEN.length < 32) throw new ServiceError("ADMIN_TOKEN_TOO_SHORT", 503);
-        const supplied = request.headers.get("Authorization") || "";
-        if (!await secretEquals(supplied, `Bearer ${env.ADMIN_TOKEN}`)) return json({ error: "UNAUTHORIZED" }, 401);
-        return await connection(env).fetch(request);
-      }
-      if (url.pathname !== "/api/progress") {
+      const dayRoute = /^\/admin\/days\/\d{4}-\d{2}-\d{2}$/.test(url.pathname);
+      const admin = url.pathname === "/admin/session" || url.pathname === "/admin/import" || dayRoute;
+      if (url.pathname !== "/api/progress" && !admin) {
         if (/^\/(?:api|admin|auth)(?:\/|$)/.test(url.pathname)) return json({ error: "NOT_FOUND" }, 404);
         return await env.ASSETS.fetch(request);
       }
       const origin = request.headers.get("Origin");
       if (origin && origin !== url.origin) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
-      if (request.method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: { Allow: "GET, OPTIONS", "Cache-Control": "no-store" } });
+      const allowed = !admin ? ["GET", "OPTIONS"] : dayRoute ? ["PUT", "DELETE"]
+        : url.pathname === "/admin/import" ? ["POST"] : ["GET"];
+      if (!allowed.includes(request.method)) return json({ error: "METHOD_NOT_ALLOWED" }, 405, { Allow: allowed.join(", ") });
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { Allow: "GET, OPTIONS" } });
+      if (admin) {
+        if (typeof env.ADMIN_TOKEN !== "string" || env.ADMIN_TOKEN.length < 32) {
+          throw new ServiceError("ADMIN_SETUP_REQUIRED", 503);
+        }
+        if (!await secretEquals(request.headers.get("Authorization") || "", `Bearer ${env.ADMIN_TOKEN}`)) {
+          return json({ error: "UNAUTHORIZED" }, 401);
+        }
+        if (url.pathname === "/admin/session") return json({ ok: true });
       }
-      if (request.method !== "GET") return json({ error: "METHOD_NOT_ALLOWED" }, 405, { Allow: "GET, OPTIONS" });
       return await connection(env).fetch(request);
     } catch (error) {
       return failure(error);
@@ -83,211 +113,110 @@ export default {
   },
 };
 
+// Keep the deployed class/binding names to preserve the existing Durable Object.
 export class StravaConnection {
-  constructor(ctx, env) {
+  constructor(ctx) {
     this.ctx = ctx;
-    this.env = env;
+  }
+
+  async initialize() {
+    if (await this.ctx.storage.get("manualInitialized")) return;
+    await this.ctx.storage.transaction(async (storage) => {
+      const legacy = await storage.get("progress");
+      if (legacy && (legacy.schemaVersion !== 2 || !Array.isArray(legacy.dailyDistances))) {
+        throw new ServiceError("LEGACY_DATA_INVALID", 503);
+      }
+      if (legacy?.schemaVersion === 2 && Array.isArray(legacy.dailyDistances)) {
+        const key = `ledger:${legacy.year}`;
+        if (!await storage.get(key)) {
+          const today = new Date().toISOString().slice(0, 10);
+          let days;
+          try {
+            days = legacy.dailyDistances.map((day) => validateDay({
+              date: day.date, distanceKm: typeof day.distanceKm === "number" ? toMeters(day.distanceKm) / 1000 : NaN,
+            }, today, false));
+          } catch (error) {
+            if (error instanceof ServiceError) throw new ServiceError("LEGACY_DATA_INVALID", 503);
+            throw error;
+          }
+          if (!Number.isInteger(legacy.year) || days.length > 366 || new Set(days.map((day) => day.date)).size !== days.length ||
+              typeof legacy.updatedAt !== "string" || !Number.isFinite(Date.parse(legacy.updatedAt)) ||
+              days.some((day) => !day.date.startsWith(`${legacy.year}-`))) {
+            throw new ServiceError("LEGACY_DATA_INVALID", 503);
+          }
+          await storage.put(key, { revision: 1, days: days.sort((a, b) => a.date.localeCompare(b.date)), updatedAt: legacy.updatedAt });
+        }
+      }
+      await storage.delete(["tokens", "oauthState", "progress", "syncFailure"]);
+      await storage.put("manualInitialized", true);
+    });
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  async alarm() {
+    await this.ctx.storage.delete(["tokens", "oauthState"]);
   }
 
   async fetch(request) {
-    // Keep token rotation and cache misses single-flight across all visitors.
     return this.ctx.blockConcurrencyWhile(async () => {
-      this.requestSignal = AbortSignal.timeout(20_000);
       try {
+        await this.initialize();
         const url = new URL(request.url);
-        if (url.pathname === "/admin/connect") return await this.beginAuthorization();
-        if (url.pathname === "/auth/callback") return await this.finishAuthorization(url);
-        if (url.pathname === "/api/progress") {
-          const previousFailure = await this.ctx.storage.get("syncFailure");
-          if (previousFailure && previousFailure.until > Date.now()) {
-            return json({ error: previousFailure.code }, previousFailure.status);
+        const year = new Date().getUTCFullYear();
+        const key = `ledger:${year}`;
+        const state = await this.ctx.storage.get(key) || { revision: 0, days: [], updatedAt: null };
+        if (url.pathname === "/api/progress") return json(this.progress(state, year));
+        const data = await readJson(request);
+        if (!Number.isSafeInteger(data.expectedRevision) || data.expectedRevision < 0) throw new ServiceError("REVISION_REQUIRED");
+        if (data.expectedRevision !== state.revision) throw new ServiceError("CONFLICT", 409);
+        const today = new Date().toISOString().slice(0, 10);
+        const days = new Map(state.days.map((day) => [day.date, day]));
+        let changed = false;
+        let importResult;
+        if (url.pathname === "/admin/import") {
+          if (!["keep", "replace"].includes(data.mode) || !Array.isArray(data.days) || !data.days.length || data.days.length > 366) {
+            throw new ServiceError("INVALID_IMPORT");
           }
-          try {
-            return json(await this.progress());
-          } catch (error) {
-            if (error?.name === "TimeoutError") error = new ServiceError("STRAVA_TIMEOUT", 503);
-            if (error instanceof ServiceError && [502, 503].includes(error.status) && error.code !== "NOT_CONNECTED") {
-              await this.ctx.storage.put("syncFailure", {
-                code: error.code,
-                status: error.status,
-                until: Date.now() + (error.code === "STRAVA_RATE_LIMITED" ? CACHE_MS : 60_000),
-              });
-            }
-            throw error;
+          const validated = data.days.map((day) => validateDay(day, today));
+          if (new Set(validated.map((day) => day.date)).size !== validated.length) throw new ServiceError("DUPLICATE_DATES");
+          importResult = { inserted: 0, updated: 0, skipped: 0 };
+          for (const day of validated) {
+            const existing = days.get(day.date);
+            if (existing && (data.mode === "keep" || existing.meters === day.meters)) { importResult.skipped++; continue; }
+            importResult[existing ? "updated" : "inserted"]++;
+            days.set(day.date, day);
+            changed = true;
           }
+        } else {
+          const date = url.pathname.slice("/admin/days/".length);
+          const day = validateDay({ date, distanceKm: request.method === "DELETE" ? 0 : data.distanceKm }, today);
+          if (request.method === "DELETE") changed = days.delete(date);
+          else if (days.get(date)?.meters !== day.meters) { days.set(date, day); changed = true; }
         }
-        return json({ error: "NOT_FOUND" }, 404);
+        if (new Date().getUTCFullYear() !== year) throw new ServiceError("YEAR_CHANGED_RETRY", 409);
+        const updated = changed ? {
+          revision: state.revision + 1,
+          days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
+          updatedAt: new Date().toISOString(),
+        } : state;
+        if (changed) await this.ctx.storage.put(key, updated);
+        return json({ ...this.progress(updated, year), ...(importResult ? { importResult } : {}) });
       } catch (error) {
         return failure(error);
       }
     });
   }
 
-  async beginAuthorization() {
-    configured(this.env, ["STRAVA_CLIENT_ID", "STRAVA_CLIENT_SECRET", "STRAVA_ATHLETE_ID", "STRAVA_REDIRECT_URI"]);
-    const redirect = new URL(this.env.STRAVA_REDIRECT_URI);
-    if ((redirect.protocol !== "https:" && !(redirect.protocol === "http:" && ["localhost", "127.0.0.1"].includes(redirect.hostname))) ||
-        redirect.pathname !== "/auth/callback" || redirect.search || redirect.hash || redirect.username || redirect.password) {
-      throw new ServiceError("INVALID_REDIRECT_URI", 503);
-    }
-    const state = crypto.randomUUID() + crypto.randomUUID();
-    await this.ctx.storage.put("oauthState", { value: state, expiresAt: Date.now() + STATE_MS });
-    await this.ctx.storage.setAlarm(Date.now() + STATE_MS);
-    const authorization = new URL("https://www.strava.com/oauth/authorize");
-    authorization.search = new URLSearchParams({
-      client_id: this.env.STRAVA_CLIENT_ID,
-      redirect_uri: redirect.href,
-      response_type: "code",
-      approval_prompt: "force",
-      scope: "read,activity:read_all",
-      state,
-    });
-    return json({ authorizationUrl: authorization.href, expiresInSeconds: STATE_MS / 1000 });
-  }
-
-  async alarm() {
-    await this.ctx.storage.delete("oauthState");
-  }
-
-  async finishAuthorization(url) {
-    configured(this.env, ["STRAVA_CLIENT_ID", "STRAVA_CLIENT_SECRET", "STRAVA_ATHLETE_ID", "STRAVA_REDIRECT_URI"]);
-    const expected = new URL(this.env.STRAVA_REDIRECT_URI);
-    if (url.origin !== expected.origin || url.pathname !== expected.pathname) throw new ServiceError("INVALID_CALLBACK", 400);
-    const stored = await this.ctx.storage.get("oauthState");
-    const suppliedState = url.searchParams.get("state") || "";
-    if (!stored || stored.expiresAt <= Date.now() || !await secretEquals(suppliedState, stored.value)) {
-      throw new ServiceError("INVALID_OR_EXPIRED_STATE", 400);
-    }
-    await this.ctx.storage.delete("oauthState");
-    if (url.searchParams.has("error")) throw new ServiceError("AUTHORIZATION_DENIED", 400);
-    const scopes = (url.searchParams.get("scope") || "").split(",");
-    if (!scopes.includes("activity:read_all")) throw new ServiceError("ACTIVITY_SCOPE_REQUIRED", 400);
-    const code = url.searchParams.get("code");
-    if (!code) throw new ServiceError("MISSING_AUTHORIZATION_CODE", 400);
-    const tokens = await this.tokenRequest({ grant_type: "authorization_code", code });
-    if (String(tokens?.athlete?.id) !== this.env.STRAVA_ATHLETE_ID) throw new ServiceError("WRONG_ATHLETE", 403);
-    await this.ctx.storage.put("tokens", this.tokenRecord(tokens));
-    await this.ctx.storage.delete("progress");
-    await this.ctx.storage.delete("syncFailure");
-    return new Response("Strava connected. You can close this tab and refresh your cycling dashboard. This callback URL contains a used authorization code; do not share it.", {
-      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" },
-    });
-  }
-
-  tokenRecord(data) {
-    if (!data || typeof data.access_token !== "string" || !data.access_token ||
-        typeof data.refresh_token !== "string" || !data.refresh_token ||
-        !Number.isFinite(data.expires_at) || data.expires_at * 1000 <= Date.now() + 60_000) {
-      throw new ServiceError("INVALID_TOKEN_RESPONSE");
-    }
-    return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresAt: data.expires_at, athleteId: this.env.STRAVA_ATHLETE_ID };
-  }
-
-  async tokenRequest(fields) {
-    configured(this.env, ["STRAVA_CLIENT_ID", "STRAVA_CLIENT_SECRET"]);
-    const response = await fetch("https://www.strava.com/oauth/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: this.env.STRAVA_CLIENT_ID, client_secret: this.env.STRAVA_CLIENT_SECRET, ...fields }),
-      signal: this.requestSignal,
-    });
-    if (!response.ok) {
-      console.error("Strava token endpoint status", response.status);
-      throw new ServiceError(response.status === 400 || response.status === 401 ? "REAUTHORIZATION_REQUIRED"
-        : response.status === 429 ? "STRAVA_RATE_LIMITED" : "STRAVA_TOKEN_ERROR", response.status === 429 ? 503 : 502);
-    }
-    return response.json();
-  }
-
-  async progress() {
-    configured(this.env, ["STRAVA_ATHLETE_ID"]);
-    const now = new Date();
-    let tokens = await this.ctx.storage.get("tokens");
-    if (!tokens) throw new ServiceError("NOT_CONNECTED", 503);
-    if (tokens.athleteId !== this.env.STRAVA_ATHLETE_ID) throw new ServiceError("REAUTHORIZATION_REQUIRED", 503);
-    const cached = await this.ctx.storage.get("progress");
-    if (cached && cached.schemaVersion === SCHEMA_VERSION && cached.year === now.getUTCFullYear() && Date.now() - Date.parse(cached.updatedAt) < CACHE_MS) return cached;
-    if (tokens.expiresAt * 1000 <= Date.now() + 60_000) {
-      tokens = await this.refresh(tokens);
-    }
-    const start = Date.UTC(now.getUTCFullYear(), 0, 1);
-    const end = Date.UTC(now.getUTCFullYear() + 1, 0, 1);
-    const totals = { distance: 0, count: 0, movingTime: 0, elevation: 0 };
-    const daily = new Map();
-    const largestRides = [];
-    const seen = new Set();
-    let finished = false;
-    for (let page = 1; page <= 50; page++) {
-      const params = new URLSearchParams({ after: String(start / 1000 - 1), before: String(end / 1000), page: String(page), per_page: "200" });
-      let response = await this.fetchActivities(tokens.accessToken, params);
-      if (response.status === 401) {
-        tokens = await this.refresh(tokens);
-        response = await this.fetchActivities(tokens.accessToken, params);
-      }
-      if (!response.ok) {
-        console.error("Strava activities endpoint status", response.status);
-        throw new ServiceError(response.status === 401 || response.status === 403 ? "REAUTHORIZATION_REQUIRED"
-          : response.status === 429 ? "STRAVA_RATE_LIMITED" : "STRAVA_ACTIVITIES_ERROR", response.status === 429 ? 503 : 502);
-      }
-      const activities = await response.json();
-      if (!Array.isArray(activities)) throw new ServiceError("INVALID_ACTIVITIES_RESPONSE");
-      for (const activity of activities) {
-        if (!activity || !Number.isSafeInteger(activity.id) || typeof activity.type !== "string" ||
-            typeof activity.start_date !== "string" || !Number.isFinite(Date.parse(activity.start_date))) {
-          throw new ServiceError("INVALID_ACTIVITIES_RESPONSE");
-        }
-        if (seen.has(activity.id)) continue;
-        seen.add(activity.id);
-        const timestamp = Date.parse(activity.start_date);
-        if (timestamp < start || timestamp >= end || timestamp > now.getTime() || !CYCLING_TYPES.has(activity.sport_type || activity.type)) continue;
-        if (!["distance", "moving_time", "total_elevation_gain"].every((key) => Number.isFinite(activity[key]) && activity[key] >= 0)) {
-          throw new ServiceError("INVALID_ACTIVITIES_RESPONSE");
-        }
-        totals.distance += activity.distance;
-        totals.count++;
-        totals.movingTime += activity.moving_time;
-        totals.elevation += activity.total_elevation_gain;
-        const date = new Date(timestamp).toISOString().slice(0, 10);
-        const day = daily.get(date) || { date, distanceKm: 0, rideCount: 0 };
-        day.distanceKm += activity.distance / 1000;
-        day.rideCount++;
-        daily.set(date, day);
-        largestRides.push({ date, distanceKm: activity.distance / 1000 });
-        largestRides.sort((a, b) => b.distanceKm - a.distanceKm || b.date.localeCompare(a.date));
-        if (largestRides.length > 5) largestRides.pop();
-      }
-      if (activities.length < 200) { finished = true; break; }
-    }
-    if (!finished) throw new ServiceError("ACTIVITY_LIMIT_EXCEEDED");
-    if (new Date().getUTCFullYear() !== now.getUTCFullYear()) throw new ServiceError("YEAR_CHANGED_RETRY", 503);
-    const data = {
-      schemaVersion: SCHEMA_VERSION,
-      year: now.getUTCFullYear(),
+  progress(state, year) {
+    return {
+      schemaVersion: 3,
+      year,
       goalKm: GOAL_KM,
-      distanceKm: totals.distance / 1000,
-      rideCount: totals.count,
-      movingTimeSeconds: totals.movingTime,
-      elevationGainMeters: totals.elevation,
-      dailyDistances: [...daily.values()].sort((a, b) => a.date.localeCompare(b.date)),
-      largestRides,
-      updatedAt: new Date().toISOString(),
+      distanceKm: state.days.reduce((sum, day) => sum + day.meters, 0) / 1000,
+      daysLogged: state.days.filter((day) => day.meters > 0).length,
+      dailyDistances: state.days.map((day) => ({ date: day.date, distanceKm: day.meters / 1000 })),
+      revision: state.revision,
+      updatedAt: state.updatedAt,
     };
-    await this.ctx.storage.put("progress", data);
-    return data;
-  }
-
-  async refresh(tokens) {
-    const data = await this.tokenRequest({ grant_type: "refresh_token", refresh_token: tokens.refreshToken });
-    const updated = this.tokenRecord(data);
-    // Persist the rotated refresh token before doing any further upstream work.
-    await this.ctx.storage.put("tokens", updated);
-    return updated;
-  }
-
-  fetchActivities(accessToken, params) {
-    return fetch(`https://www.strava.com/api/v3/athlete/activities?${params}`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: this.requestSignal,
-    });
   }
 }

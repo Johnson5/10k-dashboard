@@ -98,7 +98,7 @@ function drawChart(type, points, year) {
     bars.forEach((bar, barIndex) => bar.classList.toggle("selected", index === barIndex));
     const text = cumulative
       ? `${dateLabel(point.date)} · ${format(point.cumulativeKm)} km total · ${format(point.distanceKm)} km that day`
-      : `${dateLabel(point.date)}–${dateLabel(point.endDate)} · ${format(point.distanceKm)} km · ${point.rideCount} ${point.rideCount === 1 ? "ride" : "rides"}`;
+      : `${dateLabel(point.date)}–${dateLabel(point.endDate)} · ${format(point.distanceKm)} km · ${point.daysRidden} ${point.daysRidden === 1 ? "day ridden" : "days ridden"}`;
     readout.textContent = text;
     range.setAttribute("aria-valuetext", text);
   }
