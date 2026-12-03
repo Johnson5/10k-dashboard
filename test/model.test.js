@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { biggestDays, buildDistanceSeries, calculateProgress, validateProgress } from "../src/model.js";
+import { createDemoData } from "../src/demo.js";
+
+test("progress uses fractional days in a leap year", () => {
+  const result = calculateProgress(2500, new Date("2024-07-02T00:00:00Z"));
+  assert.equal(result.yearFraction, 0.5);
+  assert.equal(result.remainingKm, 7500);
+  assert.equal(result.daysRemaining, 183);
+  assert.equal(result.weeklyKmNeeded, 7500 / 183 * 7);
+  assert.equal(result.dailyKmNeeded, 7500 / 183);
+  assert.equal(result.paceDifferenceKm, -2500);
+});
+
+test("exceeding the goal preserves the distance percentage but needs no further riding", () => {
+  const result = calculateProgress(12_000, new Date("2026-12-31T23:59:59Z"));
+  assert.equal(result.remainingKm, 0);
+  assert.equal(result.weeklyKmNeeded, 0);
+  assert.equal(result.dailyKmNeeded, 0);
+  assert.equal(result.percentage, 120);
+});
+
+test("year boundary resets the pace calendar and last-day calculations stay finite", () => {
+  const start = calculateProgress(0, new Date("2027-01-01T00:00:00Z"));
+  assert.equal(start.year, 2027);
+  assert.equal(start.yearFraction, 0);
+  assert.equal(start.daysRemaining, 365);
+  const end = calculateProgress(9999, new Date("2026-12-31T23:59:59.999Z"));
+  assert.ok(Number.isFinite(end.weeklyKmNeeded));
+  assert.ok(end.weeklyKmNeeded > 0);
+  assert.throws(() => calculateProgress(-1), TypeError);
+  assert.throws(() => calculateProgress(NaN), TypeError);
+});
+
+test("client rejects malformed, wrong-goal, and previous-year snapshots instead of showing false totals", () => {
+  const data = createDemoData(new Date("2026-12-03T20:00:00Z"));
+  assert.equal(validateProgress(data, 2026), data);
+  for (const change of [{ year: 2025 }, { goalKm: 5000 }, { distanceKm: -1 }, { distanceKm: "123" }, { rideCount: 2.5 }, { movingTimeSeconds: null }, { updatedAt: "not a date" }]) {
+    assert.throws(() => validateProgress({ ...data, ...change }, 2026));
+  }
+});
+
+test("daily and weekly series fill rest days, include leap day, and never reset the cumulative total", () => {
+  const { days, weeks } = buildDistanceSeries([
+    { date: "2024-02-28", distanceKm: 40, rideCount: 1 },
+    { date: "2024-02-29", distanceKm: 20, rideCount: 1 },
+    { date: "2024-03-04", distanceKm: 80, rideCount: 2 },
+  ], 2024, new Date("2024-03-05T12:00:00Z"));
+  assert.equal(days.length, 65);
+  assert.equal(days.find((day) => day.date === "2024-02-29").cumulativeKm, 60);
+  assert.deepEqual(days.find((day) => day.date === "2024-03-02"), { date: "2024-03-02", distanceKm: 0, rideCount: 0, cumulativeKm: 60 });
+  assert.equal(days.at(-1).cumulativeKm, 140);
+  assert.equal(weeks.find((week) => week.date === "2024-02-26").distanceKm, 60);
+  assert.deepEqual(weeks.at(-1), { date: "2024-03-04", endDate: "2024-03-05", distanceKm: 80, rideCount: 2 });
+  assert.equal(weeks.reduce((sum, week) => sum + week.distanceKm, 0), 140);
+});
+
+test("Monday-based weeks clip the first week to January 1 and include a partial current week", () => {
+  const { days, weeks } = buildDistanceSeries([
+    { date: "2026-01-01", distanceKm: 10, rideCount: 1 },
+    { date: "2026-01-04", distanceKm: 20, rideCount: 1 },
+    { date: "2026-01-05", distanceKm: 30, rideCount: 1 },
+  ], 2026, new Date("2026-01-06T00:00:00Z"));
+  assert.equal(days.length, 6);
+  assert.deepEqual(weeks, [
+    { date: "2026-01-01", endDate: "2026-01-04", distanceKm: 30, rideCount: 2 },
+    { date: "2026-01-05", endDate: "2026-01-06", distanceKm: 30, rideCount: 1 },
+  ]);
+  const januaryFirst = buildDistanceSeries([], 2026, new Date("2026-01-01T00:00:00Z"));
+  assert.equal(januaryFirst.days.length, 1);
+  assert.equal(januaryFirst.weeks[0].distanceKm, 0);
+  assert.equal(januaryFirst.days[0].cumulativeKm, 0);
+});
+
+test("biggest days rank combined daily distances without mutating chronological history", () => {
+  const days = Array.from({ length: 7 }, (_, index) => ({ date: `2026-01-0${index + 1}`, distanceKm: index * 10, rideCount: 2 }));
+  const ranked = biggestDays(days);
+  assert.equal(ranked.length, 5);
+  assert.equal(ranked[0].date, "2026-01-07");
+  assert.equal(ranked[0].rideCount, 2);
+  assert.equal(days[0].date, "2026-01-01");
+});
+
+test("history validation rejects mismatched totals, duplicate or invalid days and invalid rankings", () => {
+  const data = createDemoData(new Date("2026-12-03T20:00:00Z"));
+  for (const change of [
+    { schemaVersion: 1 },
+    { dailyDistances: [] },
+    { dailyDistances: [...data.dailyDistances, data.dailyDistances[0]] },
+    { dailyDistances: [{ date: "2026-02-30", distanceKm: data.distanceKm, rideCount: 126 }] },
+    { largestRides: [] },
+    { largestRides: [{ ...data.largestRides[0], distanceKm: -1 }, ...data.largestRides.slice(1)] },
+  ]) assert.throws(() => validateProgress({ ...data, ...change }, 2026));
+});
+
+test("demo chart history is explicitly consistent with its headline total, including January 1", () => {
+  for (const date of ["2026-01-01T00:00:00Z", "2026-12-03T20:00:00Z"]) {
+    const now = new Date(date);
+    const data = validateProgress(createDemoData(now), 2026);
+    const series = buildDistanceSeries(data.dailyDistances, data.year, now);
+    assert.ok(Math.abs(series.days.at(-1).cumulativeKm - data.distanceKm) < 0.000001);
+    assert.equal(data.dailyDistances.reduce((sum, day) => sum + day.rideCount, 0), 126);
+  }
+});

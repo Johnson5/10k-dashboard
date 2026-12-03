@@ -1,0 +1,16 @@
+{
+  "name": "10k-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build && wrangler dev --port 5173",
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "deploy": "npm run build && wrangler deploy",
+    "worker:check": "npm run build && wrangler deploy --dry-run --outdir .worker-build"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

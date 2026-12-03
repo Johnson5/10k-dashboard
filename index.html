@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0c0d0f" />
+    <meta name="description" content="One year. Two wheels. Ten thousand kilometers. Follow the journey to a 10,000 km cycling year." />
+    <title>The 10k Project - Cycling dashboard</title>
+    <link rel="icon" href="./assets/bike.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/styles.css" />
+    <script type="module" src="./src/app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="./" aria-label="The 10k Project home">
+          <span class="brand-mark">10<span>k</span><i></i></span>
+          <span class="brand-label">THE 10K PROJECT</span>
+        </a>
+        <div class="sidebar-section">YOUR JOURNEY</div>
+        <a class="nav-item active" href="#overview" aria-current="page"><span aria-hidden="true">◫</span> Overview <span class="nav-dot"></span></a>
+        <a class="nav-item" href="#distance-history"><span aria-hidden="true">↗</span> Distance history</a>
+        <a class="nav-item" href="#biggest-rides"><span aria-hidden="true">△</span> Biggest efforts</a>
+        <a class="nav-item" href="#milestones"><span aria-hidden="true">⚑</span> Milestones</a>
+        <div class="sidebar-bottom">
+          <div class="tiny-bike" aria-hidden="true">↗</div>
+          <p>Every kilometer<br />is a little further.</p>
+          <span>A YEAR ON TWO WHEELS</span>
+        </div>
+      </aside>
+
+      <main id="overview">
+        <header class="topbar">
+          <span class="breadcrumb">Your personal cycling dashboard</span>
+          <div class="year-pill"><span class="green-dot"></span> <span data-year></span> SEASON</div>
+        </header>
+
+        <section class="page-heading">
+          <div><p class="eyebrow">THE BIG PICTURE</p><h1>A little further. Every ride.</h1><p class="subtitle">One year. Two wheels. A goal of 10,000 kilometers.</p></div>
+          <button class="button secondary" id="refresh-button" type="button" disabled><span aria-hidden="true">↻</span> Refresh data</button>
+        </section>
+
+        <div id="status" class="status-banner" role="status" aria-live="polite"></div>
+        <section id="connection-panel" class="connection-panel" hidden>
+          <div><strong>Your next great ride starts here.</strong><p>Connect your Strava account through the Worker to bring your year into focus. No credentials are stored in this page.</p></div>
+          <div class="connection-actions"><a class="button secondary" href="https://github.com/Johnson5/10k-dashboard#setup">Setup guide <span aria-hidden="true">↗</span></a><button class="button primary" id="demo-button" type="button">Explore demo</button></div>
+        </section>
+
+        <section class="stats-grid" aria-label="Cycling statistics">
+          <article class="stat-card featured"><div class="stat-label">DISTANCE THIS YEAR <span aria-hidden="true">↗</span></div><div class="stat-number"><span id="distance">—</span><small>km</small></div><p id="distance-note">Your year, one ride at a time</p></article>
+          <article class="stat-card"><div class="stat-label">KILOMETERS TO GO <span aria-hidden="true">⚑</span></div><div class="stat-number"><span id="remaining">—</span><small>km</small></div><p id="remaining-note">Every kilometer brings you closer</p></article>
+          <article class="stat-card"><div class="stat-label">WEEKLY PACE NEEDED <span aria-hidden="true">↗</span></div><div class="stat-number"><span id="weekly">—</span><small>km / week</small></div><p id="weekly-note">To reach your goal by December 31</p></article>
+          <article class="stat-card"><div class="stat-label">DAILY PACE NEEDED <span aria-hidden="true">◷</span></div><div class="stat-number"><span id="daily">—</span><small>km / day</small></div><p id="daily-note">Average needed across all remaining days</p></article>
+        </section>
+
+        <section id="distance-history" class="charts-grid" aria-label="Distance history">
+          <article class="chart-card">
+            <div class="card-heading"><div><p class="eyebrow">EVERY KILOMETER ADDS UP</p><h2>Cumulative distance</h2></div><span class="chart-tag">YEAR TO DATE</span></div>
+            <p class="chart-subtitle">Your running total, including days off.</p>
+            <div id="cumulative-chart" class="chart-canvas"><p class="empty-chart">Connect Strava to see your distance build.</p></div>
+            <div class="chart-inspector"><p id="cumulative-readout">Daily totals · UTC</p><input id="cumulative-scrubber" type="range" min="0" max="0" value="0" aria-label="Inspect cumulative distance by day" disabled /></div>
+          </article>
+          <article class="chart-card">
+            <div class="card-heading"><div><p class="eyebrow">FIND YOUR RHYTHM</p><h2>Distance per week</h2></div><span class="chart-tag">WEEKLY KM</span></div>
+            <p class="chart-subtitle">Monday–Sunday totals. The current week is partial.</p>
+            <div id="weekly-chart" class="chart-canvas"><p class="empty-chart">Connect Strava to see your weekly kilometers.</p></div>
+            <div class="chart-inspector"><p id="weekly-readout">Weekly totals · UTC</p><input id="weekly-scrubber" type="range" min="0" max="0" value="0" aria-label="Inspect distance by week" disabled /></div>
+          </article>
+        </section>
+
+        <section class="detail-grid">
+          <article class="progress-card">
+            <div class="card-heading"><div><p class="eyebrow">THE ROAD TO 10K</p><h2>Look how far you've come.</h2></div><span class="percent-badge" id="percent-badge">—</span></div>
+            <div class="progress-legend"><span><i class="legend-dot orange"></i> Distance ridden</span><span><i class="legend-line"></i> Year elapsed</span></div>
+            <div class="track-container"><div id="goal-progress" class="progress-track" role="progressbar" aria-label="Progress toward 10,000 kilometers" aria-valuemin="0" aria-valuemax="10000"><div id="progress-fill"></div></div><div id="year-marker" class="year-marker" hidden><span>Today</span></div></div>
+            <div class="track-labels"><span>0 km</span><span>2,500</span><span>5,000</span><span>7,500</span><span>10,000 km</span></div>
+            <div class="pace-insight"><span class="insight-icon" aria-hidden="true">↗</span><p id="pace-insight">Your progress will appear here once Strava is connected.</p></div>
+          </article>
+          <article class="season-card"><p class="eyebrow">A YEAR WELL SPENT</p><h2>More than kilometers.</h2><dl><div><dt><span aria-hidden="true">◎</span> Rides this year</dt><dd id="rides">—</dd></div><div><dt><span aria-hidden="true">◷</span> Time in the saddle</dt><dd id="hours">—</dd></div><div><dt><span aria-hidden="true">△</span> Elevation gained</dt><dd id="elevation">—</dd></div></dl><p>Little moments. A pretty big adventure.</p></article>
+        </section>
+
+        <section id="biggest-rides" class="rankings-grid" aria-label="Biggest cycling efforts">
+          <article class="ranking-card">
+            <div class="card-heading"><div><p class="eyebrow">THE LONG WAY ROUND</p><h2>Biggest rides</h2></div><span class="chart-tag">TOP 5</span></div>
+            <p class="chart-subtitle">Your longest individual rides this year.</p>
+            <ol id="biggest-rides-list" class="ranking-list"><li class="empty-ranking">Your longest rides will appear here.</li></ol>
+          </article>
+          <article class="ranking-card">
+            <div class="card-heading"><div><p class="eyebrow">DAYS TO REMEMBER</p><h2>Biggest days</h2></div><span class="chart-tag">TOP 5</span></div>
+            <p class="chart-subtitle">All rides on the same UTC day, added together.</p>
+            <ol id="biggest-days-list" class="ranking-list"><li class="empty-ranking">Your biggest cycling days will appear here.</li></ol>
+          </article>
+        </section>
+
+        <section id="milestones" class="milestones-section">
+          <div class="section-heading"><div><p class="eyebrow">ONE STEP AT A TIME</p><h2>Make the big goal feel smaller.</h2></div><span id="milestone-count">Four milestones. One incredible year.</span></div>
+          <div class="milestones-grid" id="milestones-grid"></div>
+        </section>
+        <footer><span>The 10k Project <i>·</i> Made for the joy of the ride.</span><div><span id="updated-at">Not connected</span><span class="strava-attribution">Powered by Strava</span></div></footer>
+      </main>
+    </div>
+  </body>
+</html>
