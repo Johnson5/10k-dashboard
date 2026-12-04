@@ -190,12 +190,14 @@ td, th { padding: 11px 5px; border-bottom: 1px solid var(--border); }
 .milestone p { font-size: 9px; color: var(--muted); margin: 0; line-height: 1.6; }
 .weekly-plan-section { margin-top: 32px; }
 .weekly-plan-intro, .weekly-plan-message { color: var(--muted); font-size: 10px; line-height: 1.7; margin: 0 0 12px; }
-.weekly-plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px; list-style: none; margin: 0; padding: 0; }
-.weekly-plan-card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 19px; min-width: 0; }
+.weekly-plan-list { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.weekly-plan-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "heading target" "dates total"; gap: 5px 16px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 16px 19px; min-width: 0; }
 .weekly-plan-card.current { border-color: #835135; }
-.weekly-plan-card h3 { font-size: 12px; margin: 0 0 7px; }
+.weekly-plan-card h3 { grid-area: heading; font-size: 12px; margin: 0; }
 .weekly-plan-dates, .weekly-plan-total { font-size: 10px; color: var(--muted); line-height: 1.6; margin: 0; }
-.weekly-plan-target { font: 800 20px Manrope, sans-serif; color: var(--orange); margin: 16px 0 5px; }
+.weekly-plan-dates { grid-area: dates; }
+.weekly-plan-total { grid-area: total; text-align: right; }
+.weekly-plan-target { grid-area: target; font: 800 20px Manrope, sans-serif; color: var(--orange); margin: 0; text-align: right; }
 footer { margin-top: 30px; padding: 20px 0 25px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 15px; font-size: 9px; color: var(--muted); }
 footer i { margin: 0 6px; font-style: normal; }
 footer > div { display: flex; align-items: center; gap: 20px; }
@@ -279,7 +281,6 @@ footer > div { display: flex; align-items: center; gap: 20px; }
   .section-heading { align-items: flex-end; }
   .section-heading > span { font-size: 9px; max-width: 85px; line-height: 1.6; text-align: right; }
   .milestones-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
-  .weekly-plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
   .weekly-plan-card { padding: 15px; }
   .milestone { padding: 17px; }
   .milestone-status { position: absolute; right: 13px; top: 27px; font-size: 7px; }
