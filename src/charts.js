@@ -1,4 +1,4 @@
-import { buildDistanceSeries } from "./model.js";
+import { buildDistanceSeries, goalPaceAtDayEnd, GOAL_KM } from "./model.js";
 
 const svgNS = "http://www.w3.org/2000/svg";
 const format = (value, digits = 1) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits }).format(value);
@@ -27,17 +27,20 @@ function drawChart(type, points, year) {
   const height = 255;
   const left = 44, right = width - 12, top = 22, bottom = height - 37;
   const plotWidth = right - left;
-  const maximum = niceMaximum(Math.max(0, ...values));
+  const daysInYear = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86_400_000;
+  const maximum = niceMaximum(Math.max(cumulative ? GOAL_KM : 0, ...values));
   const y = (value) => bottom - value / maximum * (bottom - top);
   const x = (index) => cumulative
-    ? left + index / Math.max(1, points.length - 1) * plotWidth
+    ? left + (index + 1) / daysInYear * plotWidth
     : left + (index + 0.5) / points.length * plotWidth;
   const svg = element("svg", {
     viewBox: `0 0 ${width} ${height}`,
     role: "img",
     "aria-label": `${cumulative ? "Cumulative cycling distance" : "Cycling kilometers per week"} in ${year}`,
   });
-  svg.append(element("desc", {}, `Actual recorded distances. Use the slider below to inspect ${cumulative ? "each day" : "each week"}. All dates are UTC.`));
+  svg.append(element("desc", {}, cumulative
+    ? "Orange is actual cumulative distance through today. The dashed line shows a constant pace from zero on January 1 to 10,000 kilometers by the end of December 31. Use the slider to inspect recorded days. All dates are UTC."
+    : "Actual recorded distances. Use the slider below to inspect each week. All dates are UTC."));
   for (let tick = 0; tick <= 4; tick++) {
     const value = maximum * tick / 4;
     svg.append(
@@ -46,14 +49,15 @@ function drawChart(type, points, year) {
     );
   }
   svg.append(element("text", { x: left - 8, y: 10, "text-anchor": "end", class: "chart-axis" }, "km"));
-  const ticks = Math.min(points.length, width < 450 ? 4 : 6);
-  const indices = new Set(Array.from({ length: ticks }, (_, index) => Math.round(index * (points.length - 1) / Math.max(1, ticks - 1))));
+  const ticks = cumulative ? (width < 450 ? 4 : 6) : Math.min(points.length, width < 450 ? 4 : 6);
+  const indices = new Set(Array.from({ length: ticks }, (_, index) => Math.round(index * ((cumulative ? daysInYear : points.length) - 1) / Math.max(1, ticks - 1))));
   for (const index of indices) {
+    const date = cumulative ? new Date(Date.UTC(year, 0, 1 + index)).toISOString().slice(0, 10) : points[index].date;
     svg.append(element("text", {
-      x: x(index), y: height - 12,
-      "text-anchor": index === 0 ? "start" : index === points.length - 1 ? "end" : "middle",
+      x: cumulative ? left + index / (daysInYear - 1) * plotWidth : x(index), y: height - 12,
+      "text-anchor": index === 0 ? "start" : index === (cumulative ? daysInYear : points.length) - 1 ? "end" : "middle",
       class: "chart-axis",
-    }, dateLabel(points[index].date)));
+    }, dateLabel(date)));
   }
   const guide = element("line", { y1: top, y2: bottom, class: "chart-guide" });
   let marker;
@@ -62,6 +66,7 @@ function drawChart(type, points, year) {
     const path = `M${left},${bottom} ${points.map((point, index) => `L${x(index)},${y(point.cumulativeKm)}`).join(" ")}`;
     svg.append(
       element("path", { d: `${path} L${x(points.length - 1)},${bottom} Z`, class: "chart-area" }),
+      element("line", { x1: left, y1: bottom, x2: right, y2: y(GOAL_KM), class: "chart-target" }),
       element("path", { d: path, class: "chart-line" }),
     );
     marker = element("circle", { r: 5, class: "chart-marker" });
@@ -97,7 +102,7 @@ function drawChart(type, points, year) {
     }
     bars.forEach((bar, barIndex) => bar.classList.toggle("selected", index === barIndex));
     const text = cumulative
-      ? `${dateLabel(point.date)} · ${format(point.cumulativeKm)} km total · ${format(point.distanceKm)} km that day`
+      ? `${dateLabel(point.date)} · ${format(point.cumulativeKm)} km total · ${format(point.distanceKm)} km that day · ${format(goalPaceAtDayEnd(point.date))} km goal pace by day's end`
       : `${dateLabel(point.date)}–${dateLabel(point.endDate)} · ${format(point.distanceKm)} km · ${point.daysRidden} ${point.daysRidden === 1 ? "day ridden" : "days ridden"}`;
     readout.textContent = text;
     range.setAttribute("aria-valuetext", text);
@@ -106,7 +111,7 @@ function drawChart(type, points, year) {
   const inspectPointer = (event) => {
     const bounds = svg.getBoundingClientRect();
     const fraction = Math.max(0, Math.min(1, ((event.clientX - bounds.left) / bounds.width * width - left) / plotWidth));
-    const index = cumulative ? Math.round(fraction * (points.length - 1)) : Math.min(points.length - 1, Math.floor(fraction * points.length));
+    const index = cumulative ? Math.max(0, Math.min(points.length - 1, Math.round(fraction * daysInYear - 1))) : Math.min(points.length - 1, Math.floor(fraction * points.length));
     inspect(index);
   };
   svg.onpointermove = inspectPointer;

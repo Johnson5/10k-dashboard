@@ -30,6 +30,15 @@ export function calculateProgress(distanceKm, now = new Date()) {
   };
 }
 
+export function goalPaceAtDayEnd(date) {
+  if (!isCalendarDate(date)) throw new TypeError("Goal pace needs a valid calendar date.");
+  const timestamp = Date.parse(`${date}T00:00:00Z`);
+  const year = new Date(timestamp).getUTCFullYear();
+  const start = Date.UTC(year, 0, 1);
+  const end = Date.UTC(year + 1, 0, 1);
+  return GOAL_KM * (timestamp + 86_400_000 - start) / (end - start);
+}
+
 export function validateProgress(data, year = new Date().getUTCFullYear()) {
   if (!data || data.year !== year || data.goalKm !== GOAL_KM || !Number.isFinite(data.distanceKm) || data.distanceKm < 0 ||
       !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isInteger(data.daysLogged) || data.daysLogged < 0 ||

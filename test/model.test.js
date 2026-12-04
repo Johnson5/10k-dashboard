@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { biggestDays, buildDistanceSeries, calculateProgress, validateProgress } from "../src/model.js";
+import { biggestDays, buildDistanceSeries, calculateProgress, goalPaceAtDayEnd, validateProgress } from "../src/model.js";
 import { createDemoData } from "../src/demo.js";
 
 test("progress uses fractional days in a leap year", () => {
@@ -31,6 +31,16 @@ test("year boundary resets the pace calendar and last-day calculations stay fini
   assert.ok(end.weeklyKmNeeded > 0);
   assert.throws(() => calculateProgress(-1), TypeError);
   assert.throws(() => calculateProgress(NaN), TypeError);
+});
+
+test("steady goal pace spans each full year including leap days and reaches 10,000 at year end", () => {
+  assert.equal(goalPaceAtDayEnd("2026-01-01"), 10_000 / 365);
+  assert.equal(goalPaceAtDayEnd("2024-01-01"), 10_000 / 366);
+  assert.equal(goalPaceAtDayEnd("2024-02-29"), 10_000 * 60 / 366);
+  assert.equal(goalPaceAtDayEnd("2024-07-01"), 5000);
+  assert.equal(goalPaceAtDayEnd("2024-12-31"), 10_000);
+  assert.equal(goalPaceAtDayEnd("2026-12-31"), 10_000);
+  assert.throws(() => goalPaceAtDayEnd("2026-02-29"), TypeError);
 });
 
 test("client rejects malformed, wrong-goal, and previous-year snapshots instead of showing false totals", () => {
