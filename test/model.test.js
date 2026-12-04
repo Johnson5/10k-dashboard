@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { biggestDays, buildDistanceSeries, calculateProgress, goalPaceAtDayEnd, validateProgress } from "../src/model.js";
+import { biggestDays, buildDistanceSeries, buildWeeklyPlan, calculateProgress, goalPaceAtDayEnd, validateProgress } from "../src/model.js";
 import { createDemoData } from "../src/demo.js";
 
 test("progress uses fractional days in a leap year", () => {
@@ -19,6 +19,34 @@ test("exceeding the goal preserves the distance percentage but needs no further 
   assert.equal(result.weeklyKmNeeded, 0);
   assert.equal(result.dailyKmNeeded, 0);
   assert.equal(result.percentage, 120);
+});
+
+test("weekly plan distributes remaining kilometers over partial and full weeks", () => {
+  const now = new Date("2026-12-16T12:00:00Z");
+  const weeks = buildWeeklyPlan(8450, now);
+  assert.deepEqual(weeks, [
+    { week: 51, isoYear: 2026, startDate: "2026-12-14", endDate: "2026-12-20", additionalKm: 450, cumulativeKm: 8900 },
+    { week: 52, isoYear: 2026, startDate: "2026-12-21", endDate: "2026-12-27", additionalKm: 700, cumulativeKm: 9600 },
+    { week: 53, isoYear: 2026, startDate: "2026-12-28", endDate: "2026-12-31", additionalKm: 400, cumulativeKm: 10000 },
+  ]);
+  assert.equal(weeks.reduce((sum, week) => sum + week.additionalKm, 0), 1550);
+  assert.equal(buildWeeklyPlan(9225, now)[0].additionalKm, 225);
+  assert.equal(buildWeeklyPlan(8450, new Date("2026-12-17T12:00:00Z"))[0].endDate, "2026-12-20");
+});
+
+test("weekly plan labels ISO week-years and handles leap days and completed goals", () => {
+  const lastDay = buildWeeklyPlan(9900, new Date("2018-12-31T12:00:00Z"));
+  assert.deepEqual(lastDay, [
+    { week: 1, isoYear: 2019, startDate: "2018-12-31", endDate: "2018-12-31", additionalKm: 100, cumulativeKm: 10000 },
+  ]);
+  const leap = buildWeeklyPlan(0, new Date("2024-02-29T00:00:00Z"));
+  assert.equal(leap[0].startDate, "2024-02-26");
+  assert.equal(leap[0].endDate, "2024-03-03");
+  assert.equal(leap.at(-1).cumulativeKm, 10000);
+  assert.ok(Math.abs(leap.reduce((sum, week) => sum + week.additionalKm, 0) - 10000) < 1e-8);
+  assert.deepEqual(buildWeeklyPlan(10000, new Date("2026-01-01T00:00:00Z")), []);
+  assert.deepEqual(buildWeeklyPlan(12000, new Date("2026-01-01T00:00:00Z")), []);
+  assert.throws(() => buildWeeklyPlan(-1), TypeError);
 });
 
 test("year boundary resets the pace calendar and last-day calculations stay finite", () => {

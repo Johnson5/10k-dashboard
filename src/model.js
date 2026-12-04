@@ -30,6 +30,37 @@ export function calculateProgress(distanceKm, now = new Date()) {
   };
 }
 
+export function buildWeeklyPlan(distanceKm, now = new Date()) {
+  const progress = calculateProgress(distanceKm, now);
+  if (progress.remainingKm === 0) return [];
+
+  const dayMs = 86_400_000;
+  const yearStart = Date.UTC(progress.year, 0, 1);
+  const yearEnd = Date.UTC(progress.year + 1, 0, 1);
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  let monday = today - (now.getUTCDay() + 6) % 7 * dayMs;
+  const weeks = [];
+
+  while (monday < yearEnd) {
+    const end = Math.min(monday + 7 * dayMs, yearEnd);
+    const from = Math.max(now.getTime(), monday, yearStart);
+    const thursday = new Date(monday + 3 * dayMs);
+    const isoYear = thursday.getUTCFullYear();
+    const firstThursday = Date.UTC(isoYear, 0, 4);
+    const firstMonday = firstThursday - (new Date(firstThursday).getUTCDay() + 6) % 7 * dayMs;
+    weeks.push({
+      week: Math.floor((monday - firstMonday) / (7 * dayMs)) + 1,
+      isoYear,
+      startDate: new Date(Math.max(monday, yearStart)).toISOString().slice(0, 10),
+      endDate: new Date(end - dayMs).toISOString().slice(0, 10),
+      additionalKm: progress.remainingKm * (end - from) / (yearEnd - now.getTime()),
+      cumulativeKm: distanceKm + progress.remainingKm * (end - now.getTime()) / (yearEnd - now.getTime()),
+    });
+    monday += 7 * dayMs;
+  }
+  return weeks;
+}
+
 export function goalPaceAtDayEnd(date) {
   if (!isCalendarDate(date)) throw new TypeError("Goal pace needs a valid calendar date.");
   const timestamp = Date.parse(`${date}T00:00:00Z`);

@@ -2,7 +2,7 @@
 
 A dark-mode dashboard for a **10,000 km cycling year**, hosted on **one Cloudflare Worker** with persistent SQLite-backed Durable Object storage. Log a daily kilometer total or import your Strava export. **No Strava subscription, API application, OAuth connection, GitHub Pages, or separate Cloudflare Pages project is needed for this version.**
 
-Includes annual progress, kilometers remaining, daily/weekly pace needed, cumulative and weekly graphs, **biggest days only**, days ridden, average riding day, and milestones. Individual ride rankings, time and climbing are deliberately omitted: daily kilometer totals cannot maintain those accurately.
+Includes annual progress, kilometers remaining, daily/weekly pace needed, cumulative and weekly graphs, **biggest days only**, days ridden, average riding day, milestones, and a weekly plan to reach 10,000 km. Individual ride rankings, time and climbing are deliberately omitted: daily kilometer totals cannot maintain those accurately.
 
 ## Setup
 
@@ -122,6 +122,8 @@ The dashboard and **`GET /api/progress` are public**, including daily dates/dist
 All API responses are `no-store`. Writes require the bearer token and a matching revision; foreign browser origins are rejected. Unknown `/api`, `/admin` and retired `/auth` routes return JSON errors, not HTML.
 
 Days are stored separately per calendar year, with integer meters to avoid rounding drift. A new UTC year starts with an empty view; previous years remain stored. Charts fill missing days with zero and use Monday–Sunday weeks. The cumulative graph shows actual totals through today and a dashed, steady goal pace from zero at the start of January 1 to 10,000 km at the end of December 31. Its inspector compares each day's recorded total with the goal pace at that day's end. Required pace uses remaining fractional days and reaches zero once the goal is complete.
+
+The weekly plan uses ISO week numbers and shows additional kilometers for each remaining week, plus the projected year-to-date total at its end. It distributes the remaining distance evenly over the remaining time, so partial current and final weeks receive proportional targets. This week's target is additional distance from now, not its full weekly total. Suggestions recalculate with time and mileage changes; they are not saved commitments.
 
 **Upgrading the already-deployed OAuth version:** use the same Worker name, `STRAVA_CONNECTION` binding, `StravaConnection` class and existing `v1` migration. Their legacy names are retained intentionally to keep the deployed Durable Object and its data. No new namespace/migration is needed. On the first progress request, valid cached schema-v2 daily history is preserved, and obsolete OAuth tokens/state/cache are deleted. Malformed/unsupported legacy history fails explicitly without erasing the original storage.
 

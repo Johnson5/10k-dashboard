@@ -1,4 +1,4 @@
-import { biggestDays, calculateProgress, GOAL_KM, validateProgress } from "./model.js";
+import { biggestDays, buildWeeklyPlan, calculateProgress, GOAL_KM, validateProgress } from "./model.js";
 import { clearCharts, renderCharts } from "./charts.js";
 import { createDemoData } from "./demo.js";
 import { initializeEntries } from "./entries.js";
@@ -44,6 +44,41 @@ function renderMilestones(distanceKm) {
   }));
   $("milestone-count").textContent = distanceKm === null ? "Four milestones. One incredible year."
     : `${milestones.filter(([km]) => distanceKm >= km).length} of 4 milestones reached`;
+}
+
+function renderWeeklyPlan(distanceKm, now = new Date()) {
+  const list = $("weekly-plan-list");
+  const message = $("weekly-plan-message");
+  list.replaceChildren();
+  if (distanceKm === null) {
+    message.textContent = "Waiting for your daily totals.";
+    return;
+  }
+  const weeks = buildWeeklyPlan(distanceKm, now);
+  if (!weeks.length) {
+    message.textContent = "10,000 km complete. Every extra kilometer is a bonus.";
+    return;
+  }
+  message.textContent = "This week's target is extra distance from now, not the week's full total.";
+  const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  const dateLabel = (date) => dateFormat.format(new Date(`${date}T00:00:00Z`));
+  list.replaceChildren(...weeks.map((week, index) => {
+    const item = document.createElement("li");
+    item.className = `weekly-plan-card${index === 0 ? " current" : ""}`;
+    const heading = document.createElement("h3");
+    heading.textContent = `Week ${week.week} · ${week.isoYear}`;
+    const dates = document.createElement("p");
+    dates.className = "weekly-plan-dates";
+    dates.textContent = `${dateLabel(week.startDate)} – ${dateLabel(week.endDate)}${index === 0 ? " · This week" : ""}`;
+    const target = document.createElement("p");
+    target.className = "weekly-plan-target";
+    target.textContent = `+${format(week.additionalKm, 1)} km`;
+    const total = document.createElement("p");
+    total.className = "weekly-plan-total";
+    total.textContent = `${format(week.cumulativeKm, 1)} km total by week end`;
+    item.append(heading, dates, target, total);
+    return item;
+  }));
 }
 
 function renderRanking(id, entries) {
@@ -108,6 +143,7 @@ function render(data) {
   $("updated-at").textContent = data.updatedAt === null ? "No entries yet"
     : `${demo ? "Demo snapshot" : "Last saved"} ${new Date(data.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`;
   renderMilestones(data.distanceKm);
+  renderWeeklyPlan(data.distanceKm);
   renderCharts(data);
   renderRanking("biggest-days-list", biggestDays(data.dailyDistances));
   entries?.update();
@@ -132,6 +168,7 @@ async function load() {
     $("pace-insight").textContent = "A new year, a new journey. Waiting for this year's daily totals.";
     $("updated-at").textContent = `No snapshot for ${currentYear}`;
     renderMilestones(null);
+    renderWeeklyPlan(null);
     clearCharts();
     renderRanking("biggest-days-list", []);
     entries.update();
